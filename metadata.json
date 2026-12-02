@@ -1,0 +1,8 @@
+{
+  "name": "MindGrade",
+  "description": "AI-powered reasoning-based test evaluation platform that assesses both final answers and the quality of logical reasoning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
