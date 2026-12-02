@@ -806,33 +806,3 @@ meaningful and learning more adaptive.
 
 **The goal is simple: Don't just tell students whether they are right or
 wrong. Help them understand how to get better.**
-
-------------------------------------------------------------------------
-
-# 20. Hackathon Submission Details
-
-**Project title:** MindGrade AI\
-**Subtitle:** Understand the Thinking. Improve the Learning.\
-**Challenge theme:** Education
-
-**Live Google Cloud Run URL:** \[Add deployed public URL\]
-
-**Public source repository:** \[Add public GitHub repository URL\]
-
-**Video demo (1--2 minutes):** \[Add publicly accessible Google Drive
-video link\]
-
-**Development tool:** \[Google AI Studio / Antigravity --- specify what
-was actually used\]
-
-**Gemini model and capabilities:** \[Add the exact model and
-capabilities actually used\]
-
-**Deployment:** Google Cloud Run
-
-> **Submission accuracy note:** This document describes the proposed
-> product and its intended functionality. Before using it as a final
-> hackathon report, update the technology, implementation, challenges,
-> accomplishments, metrics, and links to reflect only what was actually
-> built and tested. Do not claim a feature, model capability, result, or
-> deployment that has not been verified.
