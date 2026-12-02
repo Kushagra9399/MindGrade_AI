@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { useTestStore } from '../store/useTestStore';
 import { Button } from '../components/ui/Button';
+import { MindGradeLogo } from '../components/ui/MindGradeLogo';
 import { Brain, Award, Settings, ChevronRight } from 'lucide-react';
 
 export const LandingPage: React.FC = () => {
@@ -12,13 +13,11 @@ export const LandingPage: React.FC = () => {
       {/* Hero Section */}
       <section className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-6 max-w-4xl mx-auto">
         <motion.div
-          initial={{ opacity: 0, scale: 0.8 }}
+          initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="w-24 h-24 bg-white rounded-full flex items-center justify-center shadow-2xl border-4 border-indigo-500/20"
+          transition={{ duration: 0.35 }}
         >
-          <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-indigo-200">
-            <Brain className="w-8 h-8" />
-          </div>
+          <MindGradeLogo iconSize={88} showWordmark />
         </motion.div>
 
         <motion.div
