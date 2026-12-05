@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -7,6 +8,47 @@ import type { GenerateContentParameters, GenerateContentResponse, Part } from '@
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+type SyllabusByGrade = Record<string, Record<string, string>>;
+
+function loadSyllabusData(): SyllabusByGrade {
+  try {
+    const syllabusPath = path.resolve(__dirname, 'src/data/syllabus.json');
+    const raw = fs.readFileSync(syllabusPath, 'utf-8');
+    return JSON.parse(raw) as SyllabusByGrade;
+  } catch (err) {
+    console.warn('[Syllabus] Could not load src/data/syllabus.json:', err);
+    return {};
+  }
+}
+
+const SYLLABUS_DATA: SyllabusByGrade = loadSyllabusData();
+
+function normalizeGrade(grade: string | number | undefined): string {
+  const num = Number(grade);
+  if (!Number.isFinite(num)) return '10';
+  if (num < 4) return '4';
+  if (num > 10) return '10';
+  return String(Math.round(num));
+}
+
+function getSyllabusForTopic(grade: string, topic: string): string {
+  const normalizedGrade = normalizeGrade(grade);
+  const gradeMap = SYLLABUS_DATA[normalizedGrade];
+  if (!gradeMap) {
+    return `Class ${normalizedGrade} standard school curriculum for ${topic}.`;
+  }
+  if (gradeMap[topic]) {
+    return gradeMap[topic];
+  }
+  const lowerTopic = topic.trim().toLowerCase();
+  for (const [key, value] of Object.entries(gradeMap)) {
+    if (key.toLowerCase() === lowerTopic) {
+      return value;
+    }
+  }
+  return gradeMap.General || `Class ${normalizedGrade} curriculum aligned to ${topic}.`;
+}
 
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
@@ -127,6 +169,50 @@ interface GenerationTask {
   subtopicFocus: string;
   count: number;
   batchIndex: number;
+}
+
+interface SummaryPayload {
+  totalScore: number;
+  maxScore: number;
+  summary: string;
+  topicPerformance: Array<{ topic: string; score: number; max: number }>;
+  roadmap: string[];
+}
+
+interface ReasoningGapPayload {
+  concept: string;
+  topic: string;
+  issue: string;
+  evidenceFromTest: string;
+  howToFix: string;
+}
+
+interface StudyFocusPayload {
+  priority: 'High' | 'Medium' | 'Next Step';
+  topic: string;
+  focusArea: string;
+  syllabusAlignment: string;
+  actionSteps: string[];
+}
+
+interface VerifiedVideoPayload {
+  videoId: string;
+  url: string;
+  title: string;
+  channel: string;
+  thumbnailUrl: string;
+  topic: string;
+  reasonToWatch: string;
+  verified: boolean;
+}
+
+interface LearningReportPayload {
+  overallDiagnosis: string;
+  strengths: string[];
+  reasoningGaps: ReasoningGapPayload[];
+  studyNextPlan: StudyFocusPayload[];
+  recommendedVideos: VerifiedVideoPayload[];
+  generatedAt: string;
 }
 
 function getGenAIClient(): GoogleGenAI {
@@ -520,28 +606,55 @@ function buildEvaluationBatches(
   return batches;
 }
 
+function getDifficultyGuidance(difficulty: string, grade: string): string {
+  const level = (difficulty || 'Medium').toLowerCase();
+  if (level === 'easy') {
+    return `EASY (Class ${grade}): Focus on clean 2-step conceptual reasoning directly inside the Class ${grade} syllabus. Use straightforward numbers and clear wording so the student must explain their method rather than guess.`;
+  }
+  if (level === 'hard') {
+    return `HARD (Class ${grade}): Craft non-routine Olympiad/challenge-style problems strictly inside the Class ${grade} syllabus that combine 2 or more syllabus skills (e.g., multi-step constraints, working backwards, or linking two Class ${grade} concepts) while keeping the final answer exact and clean.`;
+  }
+  return `MEDIUM (Class ${grade}): Craft multi-step applied reasoning problems inside the Class ${grade} syllabus that require translating a scenario into structured logical/mathematical steps and verifying intermediate results.`;
+}
+
 async function generateQuestionBatch(
   ai: GoogleGenAI,
   config: TestConfigPayload,
   task: GenerationTask,
   avoidExistingTexts?: string[]
 ): Promise<QuestionPayload[]> {
+  const normalizedGrade = normalizeGrade(config.grade);
+  const syllabusScope = getSyllabusForTopic(normalizedGrade, task.topic);
+  const difficultyGuide = getDifficultyGuidance(config.difficulty, normalizedGrade);
+
   const avoidBlock =
     avoidExistingTexts && avoidExistingTexts.length > 0
-      ? `\nDO NOT repeat or closely paraphrase any of these already-generated questions:\n${avoidExistingTexts
+      ? `\nDO NOT repeat, mirror numbers from, or closely paraphrase any of these already-generated questions:\n${avoidExistingTexts
           .map((t, idx) => `${idx + 1}. ${t.slice(0, 140)}`)
           .join('\n')}`
       : '';
 
   const response = await generateContentWithResilience(ai, {
-    contents: `Generate exactly ${task.count} distinct ${config.difficulty}-level questions for a Grade ${config.grade} student.
-Primary Topic: ${task.topic}
+    contents: `You are an expert curriculum designer and assessment author creating high-quality reasoning questions for Class ${normalizedGrade} (Grade ${normalizedGrade}) students.
+
+Generate exactly ${task.count} distinct ${config.difficulty}-level questions.
+Student Class: Class ${normalizedGrade} (Grades 4 to 10 program)
+Primary Subject / Topic: ${task.topic}
 Specific Sub-topic Focus (Batch #${task.batchIndex}): ${task.subtopicFocus}
 
-Requirements:
-- Every question must be completely unique in scenario, numbers, and concept within this sub-topic focus.
-- Each question must require clear multi-step logical reasoning and have a definite, unambiguous final answer.
-- Set the "topic" field to "${task.topic}" (or a concise sub-topic label starting with "${task.topic}").${avoidBlock}
+OFFICIAL CLASS ${normalizedGrade} SYLLABUS SCOPE (STRICTLY FOLLOW THIS):
+${syllabusScope}
+
+DIFFICULTY CALIBRATION:
+${difficultyGuide}
+
+PEDAGOGICAL & QUALITY REQUIREMENTS:
+1. STRICT SYLLABUS BOUNDARY: Stay 100% within the Class ${normalizedGrade} syllabus above. Never introduce higher-class formulas, notation, or topics excluded by the syllabus (for example, Class 4 should use concrete multiplication/division/arithmetic word problems and intuitive patterns, whereas Class 10 can combine pairs of linear equations in two variables, quadratics, similarity, or trigonometry).
+2. MULTI-STEP REASONING: Every question must test genuine reasoning—not rote recall or trivial one-operation calculation. A student should need 2–4 logical steps to justify the answer.
+3. VARIETY & REALISM: Make every question completely distinct in scenario, context, and numeric structure. Use clear, age-appropriate, self-contained wording (no references to unseen diagrams unless all dimensions/relationships are fully stated in words).
+4. CLEAN, UNAMBIGUOUS ANSWER: Ensure there is exactly ONE mathematically/logically verifiable final answer ("correctAnswer") with appropriate units if applicable, avoiding messy rounding unless explicitly specified.
+5. REFERENCE EXPLANATION: Provide a crisp step-by-step "explanation" that models the optimal Class ${normalizedGrade} reasoning path.
+6. TOPIC TAG: Set the "topic" field to "${task.topic}" (or a concise sub-topic label starting with "${task.topic}").${avoidBlock}
 
 Return strictly a JSON array of ${task.count} objects with fields: id, text, correctAnswer, explanation, topic.`,
     config: {
@@ -756,6 +869,440 @@ Return JSON with:
   };
 }
 
+interface CandidateVideoInput {
+  url: string;
+  title?: string;
+  topic?: string;
+  reasonToWatch?: string;
+}
+
+function extractYouTubeVideoId(rawUrl: string): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const cleaned = rawUrl.trim().replace(/[),.;\]]+$/, '');
+  const patterns = [
+    /(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/watch\?(?:[^#\s]*&)?v=([a-zA-Z0-9_-]{11})(?:[&#\s]|$)/,
+    /(?:https?:\/\/)?youtu\.be\/([a-zA-Z0-9_-]{11})(?:[?&#/\s]|$)/,
+    /(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]{11})(?:[?&#/\s]|$)/,
+    /(?:https?:\/\/)?(?:www\.|m\.)?youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})(?:[?&#/\s]|$)/,
+  ];
+
+  for (const regex of patterns) {
+    const match = cleaned.match(regex);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+function extractYouTubeIdsFromText(text: string): string[] {
+  if (!text) return [];
+  const regex =
+    /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s)"'<>]*v=[a-zA-Z0-9_-]{11}[^\s)"'<>]*|(?:embed|shorts)\/[a-zA-Z0-9_-]{11})|youtu\.be\/[a-zA-Z0-9_-]{11})/g;
+  const matches = text.match(regex) || [];
+  const ids: string[] = [];
+  for (const m of matches) {
+    const id = extractYouTubeVideoId(m);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+async function resolveRedirectToYouTubeId(uri: string): Promise<string | null> {
+  const direct = extractYouTubeVideoId(uri);
+  if (direct) return direct;
+  if (!uri.includes('grounding-api-redirect') && !uri.includes('vertexaisearch')) {
+    return null;
+  }
+  try {
+    const res = await fetch(uri, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(3500),
+    });
+    return extractYouTubeVideoId(res.url);
+  } catch {
+    return null;
+  }
+}
+
+async function verifyYouTubeVideo(candidate: {
+  videoId: string;
+  topic: string;
+  reasonToWatch: string;
+  fallbackTitle?: string;
+}): Promise<VerifiedVideoPayload | null> {
+  const canonicalUrl = `https://www.youtube.com/watch?v=${candidate.videoId}`;
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
+
+  try {
+    const response = await fetch(oembedUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'MindGrade-LinkVerifier/1.0',
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = (await response.json()) as {
+      title?: string;
+      author_name?: string;
+      thumbnail_url?: string;
+    };
+
+    const title = (data.title || candidate.fallbackTitle || '').trim();
+    if (!title) {
+      return null;
+    }
+
+    return {
+      videoId: candidate.videoId,
+      url: canonicalUrl,
+      title,
+      channel: (data.author_name || 'YouTube Education').trim(),
+      thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${candidate.videoId}/hqdefault.jpg`,
+      topic: candidate.topic,
+      reasonToWatch: candidate.reasonToWatch,
+      verified: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractJsonObjectFromText(rawText: string): Record<string, unknown> | null {
+  if (!rawText) return null;
+  const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : rawText.trim();
+
+  try {
+    return JSON.parse(candidate) as Record<string, unknown>;
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function collectAndVerifyVideos(
+  response: GenerateContentResponse,
+  modelVideos: CandidateVideoInput[],
+  defaultTopic: string,
+  grade: string
+): Promise<VerifiedVideoPayload[]> {
+  const candidateMap = new Map<
+    string,
+    { videoId: string; topic: string; reasonToWatch: string; fallbackTitle?: string }
+  >();
+
+  // 1. Model-provided candidate videos
+  for (const vid of modelVideos) {
+    if (!vid || typeof vid.url !== 'string') continue;
+    const videoId = extractYouTubeVideoId(vid.url);
+    if (videoId && !candidateMap.has(videoId)) {
+      candidateMap.set(videoId, {
+        videoId,
+        topic: (vid.topic || defaultTopic).trim(),
+        reasonToWatch: (
+          vid.reasonToWatch ||
+          `Builds clear step-by-step Class ${grade} conceptual reasoning in ${vid.topic || defaultTopic}.`
+        ).trim(),
+        fallbackTitle: vid.title,
+      });
+    }
+  }
+
+  // 2. Grounding chunks (including resolving YouTube redirect URIs if present)
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const chunkResolutionPromises = chunks.slice(0, 12).map(async (chunk) => {
+    const uri = chunk.web?.uri;
+    const title = chunk.web?.title || '';
+    if (!uri) return;
+    const looksLikeYouTube =
+      uri.includes('youtube.com') ||
+      uri.includes('youtu.be') ||
+      title.toLowerCase().includes('youtube');
+    if (!looksLikeYouTube && !uri.includes('grounding-api-redirect')) return;
+
+    const videoId = await resolveRedirectToYouTubeId(uri);
+    if (videoId && !candidateMap.has(videoId)) {
+      candidateMap.set(videoId, {
+        videoId,
+        topic: defaultTopic,
+        reasonToWatch: `Recommended Class ${grade} study tutorial for strengthening reasoning in ${defaultTopic}.`,
+        fallbackTitle: title.replace(/\s*-\s*YouTube$/i, '').trim() || undefined,
+      });
+    }
+  });
+  await Promise.allSettled(chunkResolutionPromises);
+
+  // 3. Raw YouTube links appearing anywhere in response.text
+  const textIds = extractYouTubeIdsFromText(response.text || '');
+  for (const videoId of textIds) {
+    if (!candidateMap.has(videoId)) {
+      candidateMap.set(videoId, {
+        videoId,
+        topic: defaultTopic,
+        reasonToWatch: `Targeted Class ${grade} video lesson for ${defaultTopic}.`,
+      });
+    }
+  }
+
+  const candidates = Array.from(candidateMap.values()).slice(0, 10);
+  if (candidates.length === 0) return [];
+
+  const verifiedResults = await Promise.all(candidates.map((c) => verifyYouTubeVideo(c)));
+  return verifiedResults.filter((v): v is VerifiedVideoPayload => v !== null);
+}
+
+async function fetchAdditionalVerifiedVideos(
+  ai: GoogleGenAI,
+  grade: string,
+  focusTopics: string[],
+  existingIds: Set<string>
+): Promise<VerifiedVideoPayload[]> {
+  try {
+    const primaryFocus = focusTopics.slice(0, 3).join(', ') || 'Mathematics Reasoning';
+    const searchResponse = await generateContentWithResilience(ai, {
+      contents: `Use Google Search to find 6 real, currently active educational YouTube video tutorials (full https://www.youtube.com/watch?v=... URLs) suitable for a Class ${grade} (Grade ${grade}) student struggling with: ${primaryFocus}.
+Prefer trusted educational channels like Khan Academy, Math Antics, The Organic Chemistry Tutor, Math with Mr. J, Eddie Woo, Dear Sir, or Magnet Brains.
+
+Return strictly a JSON object with a single key "videos" containing an array of objects:
+{
+  "videos": [
+    {
+      "url": "https://www.youtube.com/watch?v=...",
+      "title": "Exact video title",
+      "topic": "Specific topic covered",
+      "reasonToWatch": "1-sentence explanation of how this video fixes the reasoning gap"
+    }
+  ]
+}`,
+      config: {
+        tools: [{ googleSearch: {} }],
+      },
+    });
+
+    const parsed = extractJsonObjectFromText(searchResponse.text || '');
+    const rawVideos = Array.isArray(parsed?.videos) ? (parsed.videos as CandidateVideoInput[]) : [];
+    const verified = await collectAndVerifyVideos(
+      searchResponse,
+      rawVideos,
+      focusTopics[0] || 'Core Reasoning',
+      grade
+    );
+
+    return verified.filter((v) => !existingIds.has(v.videoId));
+  } catch (err) {
+    console.warn('[Report] Secondary YouTube video discovery failed:', err);
+    return [];
+  }
+}
+
+async function generateDiagnosticLearningReport(
+  ai: GoogleGenAI,
+  config: TestConfigPayload,
+  questions: QuestionPayload[],
+  answers: Record<string, AnswerPayload>,
+  evaluation: EvaluationItem[],
+  summary: SummaryPayload
+): Promise<LearningReportPayload> {
+  const normalizedGrade = normalizeGrade(config.grade);
+  const testedTopics = Array.from(
+    new Set([
+      ...(Array.isArray(config.topics) ? config.topics : []),
+      ...questions.map((q) => q.topic).filter(Boolean),
+    ])
+  );
+
+  const syllabusContext = testedTopics
+    .map((topic) => `- ${topic}: ${getSyllabusForTopic(normalizedGrade, topic)}`)
+    .join('\n');
+
+  const marksForAnswer = Number(config.marksForAnswer || 0);
+  const marksForReasoning = Number(config.marksForReasoning || 0);
+
+  const questionDiagnostics = questions.map((q, idx) => {
+    const ev = evaluation.find((e) => e.questionId === q.id) || evaluation[idx];
+    const ans = answers[q.id];
+    const hasImages = (ans?.solutionImages?.length || 0) > 0;
+    const missed = ev?.conceptsMissed?.length ? ev.conceptsMissed.join(', ') : 'None listed';
+    return `Q${idx + 1} [${q.topic}]:
+  Question: ${q.text.slice(0, 220)}
+  Scores: Answer ${ev?.answerMarks ?? 0}/${marksForAnswer}, Reasoning ${ev?.reasoningMarks ?? 0}/${marksForReasoning}
+  Student Approach: ${ans?.reasoning?.trim() ? ans.reasoning.trim().slice(0, 180) : hasImages ? '[Submitted handwritten image]' : '[No reasoning written]'}
+  Concepts Missed: ${missed}
+  Examiner Feedback: ${(ev?.feedback || '').slice(0, 240)}`;
+  });
+
+  const weakTopics = summary.topicPerformance
+    .filter((t) => t.max > 0 && t.score / t.max < 0.75)
+    .sort((a, b) => a.score / a.max - b.score / b.max)
+    .map((t) => t.topic);
+
+  const missedConcepts = Array.from(
+    new Set(evaluation.flatMap((e) => e.conceptsMissed || []).filter(Boolean))
+  );
+
+  const primaryFocusTopics =
+    weakTopics.length > 0
+      ? weakTopics
+      : missedConcepts.length > 0
+        ? missedConcepts.slice(0, 3)
+        : testedTopics.slice(0, 3);
+
+  const prompt = `You are MindGrade's Senior Academic Diagnostician preparing a deeply personalized post-test reasoning report for a Class ${normalizedGrade} (Grade ${normalizedGrade}) student.
+
+STUDENT TEST OVERVIEW:
+- Class: Class ${normalizedGrade}
+- Difficulty: ${config.difficulty}
+- Total Score: ${summary.totalScore} / ${summary.maxScore}
+- Topic Breakdown: ${summary.topicPerformance.map((t) => `${t.topic}: ${t.score}/${t.max}`).join('; ')}
+- Missed Concepts Flagged: ${missedConcepts.length > 0 ? missedConcepts.join(', ') : 'Minor refinement needed'}
+
+CLASS ${normalizedGrade} SYLLABUS CONTEXT:
+${syllabusContext}
+
+PER-QUESTION EVALUATION EVIDENCE:
+${questionDiagnostics.join('\n\n')}
+
+TASK:
+1. Analyze EXACTLY where the student lacks reasoning (e.g., skipping intermediate justification, misreading constraints, algebraic sign/setup errors, guessing answers without valid steps, or conceptual gaps). Cite concrete evidence from the questions above.
+2. Identify what the student should study next and focus on within the Class ${normalizedGrade} syllabus.
+3. Use Google Search to find 6 real, publicly accessible educational YouTube video tutorials (exact https://www.youtube.com/watch?v=... URLs from trusted teaching channels like Khan Academy, Math Antics, Organic Chemistry Tutor, Math with Mr. J, Eddie Woo, Dear Sir, Magnet Brains) that directly teach the student's weak Class ${normalizedGrade} concepts and next study focus areas. ONLY include real YouTube watch URLs returned from search—never guess or invent a video ID.
+
+OUTPUT FORMAT:
+Return ONLY valid JSON (no surrounding markdown prose) matching this exact structure:
+{
+  "overallDiagnosis": "3-4 sentence deep diagnosis of the student's reasoning habits, logic clarity, and where marks were gained or lost.",
+  "strengths": ["2 to 4 concise observed reasoning strengths"],
+  "reasoningGaps": [
+    {
+      "concept": "Name of specific reasoning skill or concept",
+      "topic": "Subject/topic name",
+      "issue": "Clear explanation of what went wrong in the student's reasoning",
+      "evidenceFromTest": "Specific reference to question number(s) and pattern observed",
+      "howToFix": "Concrete step-by-step technique to fix this reasoning gap"
+    }
+  ],
+  "studyNextPlan": [
+    {
+      "priority": "High | Medium | Next Step",
+      "topic": "Topic to study next",
+      "focusArea": "Specific skill/sub-topic to master",
+      "syllabusAlignment": "How this fits inside the Class ${normalizedGrade} syllabus",
+      "actionSteps": ["Action step 1", "Action step 2"]
+    }
+  ],
+  "recommendedVideos": [
+    {
+      "url": "https://www.youtube.com/watch?v=...",
+      "title": "Video title from search result",
+      "topic": "Topic this video addresses",
+      "reasonToWatch": "1-2 sentences explaining why this video helps this student right now"
+    }
+  ]
+}`;
+
+  const response = await generateContentWithResilience(ai, {
+    contents: prompt,
+    config: {
+      tools: [{ googleSearch: {} }],
+    },
+  });
+
+  const parsed = extractJsonObjectFromText(response.text || '') || {};
+
+  const rawModelVideos = Array.isArray(parsed.recommendedVideos)
+    ? (parsed.recommendedVideos as CandidateVideoInput[])
+    : [];
+
+  let verifiedVideos = await collectAndVerifyVideos(
+    response,
+    rawModelVideos,
+    primaryFocusTopics[0] || testedTopics[0] || 'Core Reasoning',
+    normalizedGrade
+  );
+
+  // Ensure we have real, verified working YouTube tutorials even if the first grounded response returned few direct IDs
+  if (verifiedVideos.length < 2) {
+    const existingIds = new Set(verifiedVideos.map((v) => v.videoId));
+    const extraVideos = await fetchAdditionalVerifiedVideos(
+      ai,
+      normalizedGrade,
+      primaryFocusTopics,
+      existingIds
+    );
+    verifiedVideos = [...verifiedVideos, ...extraVideos];
+  }
+
+  const finalVideos = verifiedVideos.slice(0, 4);
+
+  const reasoningGaps: ReasoningGapPayload[] = Array.isArray(parsed.reasoningGaps)
+    ? (parsed.reasoningGaps as Array<Partial<ReasoningGapPayload>>)
+        .filter((g) => g && (g.concept || g.issue))
+        .slice(0, 5)
+        .map((g) => ({
+          concept: String(g.concept || 'Step-by-step Reasoning'),
+          topic: String(g.topic || primaryFocusTopics[0] || 'General'),
+          issue: String(g.issue || 'Incomplete logical justification between steps.'),
+          evidenceFromTest: String(g.evidenceFromTest || 'Observed across evaluated responses.'),
+          howToFix: String(g.howToFix || 'Write each equation or deduction explicitly before computing the final answer.'),
+        }))
+    : [];
+
+  const studyNextPlan: StudyFocusPayload[] = Array.isArray(parsed.studyNextPlan)
+    ? (parsed.studyNextPlan as Array<Partial<StudyFocusPayload>>)
+        .filter((s) => s && (s.topic || s.focusArea))
+        .slice(0, 5)
+        .map((s) => {
+          const prio =
+            s.priority === 'High' || s.priority === 'Medium' || s.priority === 'Next Step'
+              ? s.priority
+              : 'Medium';
+          return {
+            priority: prio,
+            topic: String(s.topic || primaryFocusTopics[0] || 'General'),
+            focusArea: String(s.focusArea || 'Core problem-solving foundations'),
+            syllabusAlignment: String(
+              s.syllabusAlignment || `Aligned with Class ${normalizedGrade} curriculum.`
+            ),
+            actionSteps: Array.isArray(s.actionSteps)
+              ? s.actionSteps.map(String).filter(Boolean).slice(0, 4)
+              : ['Review worked examples and practice 5 reasoning problems step-by-step.'],
+          };
+        })
+    : [];
+
+  const strengths: string[] = Array.isArray(parsed.strengths)
+    ? (parsed.strengths as unknown[]).map(String).filter(Boolean).slice(0, 4)
+    : ['Completed the assessment and engaged with multi-step reasoning prompts.'];
+
+  const overallDiagnosis =
+    typeof parsed.overallDiagnosis === 'string' && parsed.overallDiagnosis.trim()
+      ? parsed.overallDiagnosis.trim()
+      : summary.summary;
+
+  return {
+    overallDiagnosis,
+    strengths,
+    reasoningGaps,
+    studyNextPlan,
+    recommendedVideos: finalVideos,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
@@ -777,12 +1324,17 @@ async function startServer() {
         return;
       }
 
+      const normalizedConfig: TestConfigPayload = {
+        ...config,
+        grade: normalizeGrade(config.grade),
+      };
+
       const topicsList =
-        Array.isArray(config.topics) && config.topics.length > 0
-          ? config.topics
+        Array.isArray(normalizedConfig.topics) && normalizedConfig.topics.length > 0
+          ? normalizedConfig.topics
           : ['Logical Reasoning'];
 
-      const requestedCount = Math.floor(config.questionCount);
+      const requestedCount = Math.floor(normalizedConfig.questionCount);
       const ai = getGenAIClient();
 
       // 1. Build parallel topic/sub-topic generation plan for N + 2 candidate questions
@@ -790,7 +1342,7 @@ async function startServer() {
 
       // 2. Execute all sub-topic generation requests in parallel with controlled concurrency
       const batchResults = await runWithConcurrency(
-        plan.map((task) => () => generateQuestionBatch(ai, config, task)),
+        plan.map((task) => () => generateQuestionBatch(ai, normalizedConfig, task)),
         MAX_PARALLEL_CONCURRENCY
       );
 
@@ -824,7 +1376,7 @@ async function startServer() {
           };
           const extra = await generateQuestionBatch(
             ai,
-            config,
+            normalizedConfig,
             topUpTask,
             unique.map((q) => q.text)
           );
@@ -1001,6 +1553,43 @@ async function startServer() {
       });
     } catch (err) {
       console.error('Error in /api/evaluate-test:', err);
+      const { status, message } = parseErrorInfo(err);
+      res.status(status).json({ error: message, code: status });
+    }
+  });
+
+  app.post('/api/generate-report', async (req, res) => {
+    try {
+      const config = req.body?.config as TestConfigPayload | undefined;
+      const questions = req.body?.questions as QuestionPayload[] | undefined;
+      const answers = (req.body?.answers || {}) as Record<string, AnswerPayload>;
+      const evaluation = req.body?.evaluation as EvaluationItem[] | undefined;
+      const summary = req.body?.summary as SummaryPayload | undefined;
+
+      if (
+        !config ||
+        !Array.isArray(questions) ||
+        questions.length === 0 ||
+        !Array.isArray(evaluation) ||
+        !summary
+      ) {
+        res.status(400).json({ error: 'Missing evaluation data required to generate the learning report.' });
+        return;
+      }
+
+      const ai = getGenAIClient();
+      const report = await generateDiagnosticLearningReport(
+        ai,
+        { ...config, grade: normalizeGrade(config.grade) },
+        questions,
+        answers,
+        evaluation,
+        summary
+      );
+
+      res.json({ report });
+    } catch (err) {
+      console.error('Error in /api/generate-report:', err);
       const { status, message } = parseErrorInfo(err);
       res.status(status).json({ error: message, code: status });
     }

@@ -6,7 +6,8 @@ import {
   Question, 
   Answer, 
   EvaluationResult, 
-  PerformanceSummary 
+  PerformanceSummary,
+  LearningReport
 } from '../types';
 
 const safeStorage: StateStorage = {
@@ -58,6 +59,7 @@ interface TestStore {
   answers: Record<string, Answer>;
   evaluation: EvaluationResult[] | null;
   summary: PerformanceSummary | null;
+  learningReport: LearningReport | null;
   currentQuestionIndex: number;
   timeLeft: number;
   markedForReview: Record<string, boolean>;
@@ -68,6 +70,7 @@ interface TestStore {
   setAnswer: (questionId: string, answer: Answer) => void;
   toggleMarkForReview: (questionId: string) => void;
   setEvaluation: (evaluation: EvaluationResult[], summary: PerformanceSummary) => void;
+  setLearningReport: (report: LearningReport | null) => void;
   nextQuestion: () => void;
   prevQuestion: () => void;
   goToQuestion: (index: number) => void;
@@ -85,12 +88,13 @@ export const useTestStore = create<TestStore>()(
       answers: {},
       evaluation: null,
       summary: null,
+      learningReport: null,
       currentQuestionIndex: 0,
       timeLeft: 0,
       markedForReview: {},
 
       setConfig: (config) => set({ config, timeLeft: config.timeLimit * 60 }),
-      setQuestions: (questions) => set({ questions, answers: {}, markedForReview: {}, currentQuestionIndex: 0, evaluation: null, summary: null, state: 'testing' }),
+      setQuestions: (questions) => set({ questions, answers: {}, markedForReview: {}, currentQuestionIndex: 0, evaluation: null, summary: null, learningReport: null, state: 'testing' }),
       setAnswer: (questionId, answer) => 
         set((state) => ({ 
           answers: { ...state.answers, [questionId]: answer } 
@@ -103,7 +107,8 @@ export const useTestStore = create<TestStore>()(
           }
         })),
       setEvaluation: (evaluation, summary) => 
-        set({ evaluation, summary, state: 'result' }),
+        set({ evaluation, summary, learningReport: null, state: 'result' }),
+      setLearningReport: (learningReport) => set({ learningReport }),
       nextQuestion: () => 
         set((state) => ({ 
           currentQuestionIndex: Math.min(state.currentQuestionIndex + 1, state.questions.length - 1) 
@@ -122,6 +127,7 @@ export const useTestStore = create<TestStore>()(
         answers: {}, 
         evaluation: null, 
         summary: null, 
+        learningReport: null,
         currentQuestionIndex: 0,
         timeLeft: 0,
         markedForReview: {}

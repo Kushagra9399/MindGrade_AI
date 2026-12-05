@@ -1,7 +1,8 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { BrainCircuit, Loader2, AlertTriangle, RefreshCcw, ArrowLeft } from 'lucide-react';
+import { Loader2, AlertTriangle, RefreshCcw, ArrowLeft } from 'lucide-react';
 import { Button } from '../components/ui/Button';
+import { MindGradeLogo } from '../components/ui/MindGradeLogo';
 import { useTestStore } from '../store/useTestStore';
 import { evaluateTest, ApiRequestError } from '../services/gemini';
 
@@ -131,8 +132,8 @@ export const EvaluatingPage: React.FC = () => {
         ) : (
           <>
             <div className="relative inline-block">
-              <div className="w-18 h-18 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-2xl shadow-indigo-200 animate-bounce">
-                <BrainCircuit className="w-9 h-9 text-white" />
+              <div className="w-20 h-20 bg-white rounded-2xl flex items-center justify-center shadow-xl shadow-indigo-100/80 border border-indigo-100 animate-bounce">
+                <MindGradeLogo iconSize={62} showWordmark={false} />
               </div>
               <div className="absolute -bottom-1.5 -right-1.5 w-7 h-7 bg-white rounded-full shadow-md flex items-center justify-center border border-slate-100">
                 <Loader2 className="w-4 h-4 text-indigo-600 animate-spin" />

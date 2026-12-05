@@ -2,8 +2,10 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTestStore } from '../store/useTestStore';
 import { Button } from '../components/ui/Button';
+import { MindGradeLogo } from '../components/ui/MindGradeLogo';
 import {
-  Brain,
+  Sparkles,
+  LayoutGrid,
   Clock,
   AlertCircle,
   ChevronLeft,
@@ -173,10 +175,10 @@ export const TestPage: React.FC = () => {
       {/* Header */}
       <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-10">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 bg-indigo-600 rounded-lg flex items-center justify-center text-white shadow-md shadow-indigo-100">
-            <Brain className="w-4 h-4" />
-          </div>
-          <span className="text-lg font-black text-indigo-600 tracking-tight">MindGrade</span>
+          <MindGradeLogo iconSize={30} showWordmark={false} />
+          <span className="text-lg font-black bg-gradient-to-r from-[#4F46E5] via-[#6D28D9] to-[#9333EA] bg-clip-text text-transparent tracking-tight">
+            MindGrade
+          </span>
         </div>
 
         <div className="flex items-center gap-4">
@@ -254,7 +256,7 @@ export const TestPage: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-indigo-600">
-                    <Brain className="w-4 h-4" />
+                    <Sparkles className="w-4 h-4" />
                     <h3 className="text-xs font-black uppercase tracking-widest">Reasoning Logic</h3>
                   </div>
                   <span className="text-[10px] font-semibold text-slate-400">Text + Image both evaluated</span>
@@ -436,7 +438,7 @@ export const TestPage: React.FC = () => {
           <div className="p-5 flex-1 space-y-6">
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-slate-800">
-                <Brain className="w-4 h-4 text-indigo-600" />
+                <LayoutGrid className="w-4 h-4 text-indigo-600" />
                 <h3 className="text-xs font-black uppercase tracking-widest">Question Palette</h3>
               </div>
 
